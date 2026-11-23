@@ -1024,6 +1024,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
         # Avance des index émis sur la grille TAI (bobimxl.index_report, grid_ms en ms signées, positif =
         # futur) : seul témoin d'une sortie écrite dans le futur, la cadence restant parfaite.
         payload["index_ahead"] = bobimxl.index_report()
+        if _DW is not None:
+            payload["deadline"] = _DW.report()       # cf. DEADLINE WITNESS
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -1751,6 +1753,13 @@ def _calibrate_grid_phase():
     return 0
 
 
+# DEADLINE WITNESS (P1, 2026-11-23): the common block read by the orchestrator. Flow cadence: a
+# frame is due at the MXL grid boundary that ends the slot it started in (TAI, calibrated phase);
+# a grid slot without a cycle is missed. Genlock on the background: one period after the new
+# background frame starts the cycle. Free run: the end of the slot `next_t` targets.
+_DW = (bobimxl.DeadlineWitness(1.0 / FPS) if hasattr(bobimxl, "DeadlineWitness") else None)
+
+
 def _wait_next_slot():
     """Créneau SUIVANT de la grille MXL (dort jusqu'à lui). Recul > CLOCK_JUMP_SLOTS = saut
     d'horloge → recalage immédiat au lieu d'attendre l'ampleur du recul."""
@@ -1763,6 +1772,9 @@ def _wait_next_slot():
     while True:
         g = int(bobimxl.current_index(FPS, 1))
         if g > _flow_last_grid or _flow_last_grid - g > CLOCK_JUMP_SLOTS:
+            if (_DW is not None and _flow_last_grid
+                    and _flow_last_grid + 1 < g <= _flow_last_grid + CLOCK_JUMP_SLOTS):
+                _DW.skipped(g - _flow_last_grid - 1)       # slots without a frame (cycle too long)
             _flow_last_grid = g
             return g
         left = _SLOT_NS - ((int(bobimxl.now_tai()) - _flow_phase) % _SLOT_NS)
@@ -3668,6 +3680,15 @@ while True:
 
     ts_in_per_slot = {{}}
     ts_cycle_start = time.time_ns()   # début du compositing (fond détecté + boxes alignées) → base transit/own
+    # cf. DEADLINE WITNESS: (clock, due) of this frame
+    if FLOW and _flow_phase is not None:
+        _dw_t0 = int(bobimxl.now_tai())
+        _dw_due = (_dw_t0 - (_dw_t0 - _flow_phase) % _SLOT_NS + _SLOT_NS, bobimxl.now_tai)
+    elif FLOW or T is not None:
+        _dw_due = (ts_cycle_start + int(interval * 1e9), time.time_ns)
+    else:
+        _dw_due = (int((next_t + interval) * 1e9), time.time_ns)
+    _dw_ok = True
     _sl_waited = 0   # MODE TRANCHE : cumul des attentes get_slice de la trame (exclu de own)
 
     if SLICE_ON:
@@ -3680,6 +3701,7 @@ while True:
                                       bg_fill=bg_fill, bg_is_src=bg_is_src)
         except Exception as _e:
             log(f"split: erreur slice_frame ignorée (frame {{frame_index}}) : {{_e}}", "warning")
+            _dw_ok = False
         ts_out = time.time_ns()
     else:
         # ── Composition TRAME ENTIÈRE (chemin historique). Depuis 0.9.0 elle s'appuie sur les
@@ -3747,6 +3769,11 @@ while True:
         delai_etage.observe(out, _oi, [])   # compte le refus (cf. commentaire ci-dessus)
         _ecrire_sortie(out, buf, _oi)
         ts_out = time.time_ns()
+    if _DW is not None:
+        if _dw_ok:
+            _DW.done(_dw_due[0], int(_dw_due[1]()))
+        else:
+            _DW.skipped(1)             # this frame was never written (cf. DEADLINE WITNESS)
 
     with state_lock:
         slot_to_shm = list(state["inputs"])

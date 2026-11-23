@@ -1,7 +1,10 @@
 {
-  "version": "0.24.15",
-  "date": "2026-11-09",
+  "version": "0.24.16",
+  "date": "2026-11-23",
   "changes": {
+    "Témoin d'échéance (0.24.16)": [
+      "La boucle de sortie publie le bloc commun `deadline` sur :8080 : en cadence flow, une trame est due à la frontière de grille MXL qui clôt le créneau où elle a commencé, et un créneau sans tour compte comme manqué ; verrouillé sur le fond, une période après l'arrivée de la trame de fond ; en cadence libre, à la fin du créneau visé. Une trame perdue sur erreur de rendu compte aussi. L'orchestrateur le relève : un split Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
+    ],
     "Version minimale du cœur déclarée (0.24.15)": [
       "Le manifeste déclare `requires.core_min` = 0.9.9 : l'orchestrateur refuse de l'installer sur un cœur plus ancien et le dit. Valeur = le cœur avec lequel la version précédente a été faite. Rien ne change dans le conteneur : rien à redéployer."
     ],
